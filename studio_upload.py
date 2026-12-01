@@ -13,6 +13,32 @@ import time
 
 PORT = 9333
 
+FILL_JS = r"""async (a) => {
+  const S = ms => new Promise(r => setTimeout(r, ms));
+  const d = document.querySelector('ytcp-uploads-dialog');
+  const boxes = [...d.querySelectorAll('#textbox[contenteditable="true"]')];
+  const setText = (el, t) => { el.focus(); document.execCommand('selectAll'); document.execCommand('insertText', false, t); el.dispatchEvent(new Event('input', {bubbles: true})); };
+  setText(boxes[0], a.title); await S(300); setText(boxes[1], a.desc); await S(300);
+  const kid = d.querySelector('tp-yt-paper-radio-button[name="' + (a.kids ? 'VIDEO_MADE_FOR_KIDS_MFK' : 'VIDEO_MADE_FOR_KIDS_NOT_MFK') + '"]'); kid && kid.click();
+  const more = d.querySelector('#toggle-button'); if (more && /Hiện thêm|Show more/i.test(more.innerText)) more.click();
+  await S(1200);
+  if (a.synthetic !== null && a.synthetic !== undefined) {
+    const ai = d.querySelector('tp-yt-paper-radio-button[name="' + (a.synthetic ? 'VIDEO_HAS_ALTERED_CONTENT_YES' : 'VIDEO_HAS_ALTERED_CONTENT_NO') + '"]'); ai && ai.click();
+  }
+  let cnt = '';
+  if (a.tags) {
+    const tin = d.querySelector('ytcp-free-text-chip-bar input');
+    if (tin) { tin.focus(); tin.value = a.tags; tin.dispatchEvent(new Event('input', {bubbles: true}));
+      tin.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', keyCode: 13, bubbles: true})); await S(600);
+      const bar = d.querySelector('ytcp-free-text-chip-bar');
+      const over = () => { const m = bar.innerText.match(/(\d+)\/500/); return m && +m[1] > 500; };
+      while (over()) { const chips = bar.querySelectorAll('ytcp-chip'); if (!chips.length) break;
+        const x = chips[chips.length - 1].querySelector('#delete-icon, ytcp-icon-button, tp-yt-iron-icon'); if (!x) break; x.click(); await S(150); }
+      cnt = (bar.innerText.match(/\d+\/500/) || [''])[0]; }
+  }
+  return {title: boxes[0].innerText.slice(0, 40), kids: !!kid, tags: cnt};
+}"""
+
 
 def find_browser():
     cands = []
@@ -98,7 +124,7 @@ def _switch_channel(page, ch_name, log):
 
 
 def studio_upload(ch, video_path, title, desc, tags, privacy, thumb_path, made_for_kids,
-                  synthetic, profile_dir, log, keep_open=False):
+                  synthetic, profile_dir, log, keep_open=False, debug_dir=None):
     from playwright.sync_api import sync_playwright
     name = ch["name"]
     cid = ch["channel_id"]
@@ -128,8 +154,13 @@ def studio_upload(ch, video_path, title, desc, tags, privacy, thumb_path, made_f
             page.locator("ytcp-uploads-dialog #title-textarea #textbox").wait_for(timeout=120000)
             page.wait_for_timeout(2500)
 
-            _set_textbox(page, dialog.locator("#title-textarea #textbox").first, title[:100])
-            _set_textbox(page, dialog.locator("#description-textarea #textbox").first, desc[:5000])
+            page.wait_for_function(
+                "() => document.querySelectorAll('ytcp-uploads-dialog #textbox[contenteditable=\"true\"]').length >= 2",
+                timeout=120000)
+            page.wait_for_timeout(3000)
+            res = page.evaluate(FILL_JS, {"title": title[:100], "desc": desc[:5000], "kids": bool(made_for_kids),
+                                          "synthetic": synthetic, "tags": ",".join(tags or []) + ("," if tags else "")})
+            log(f"[{name}]   Đã điền thông tin: {res}")
 
             if thumb_path and os.path.exists(thumb_path):
                 try:
@@ -139,48 +170,18 @@ def studio_upload(ch, video_path, title, desc, tags, privacy, thumb_path, made_f
                 except Exception as e:
                     log(f"[{name}]   ⚠️ Không đặt được ảnh bìa: {e}")
 
-            _click_radio(dialog, "VIDEO_MADE_FOR_KIDS_MFK" if made_for_kids else "VIDEO_MADE_FOR_KIDS_NOT_MFK")
-
-            more = dialog.locator("#toggle-button")
-            if more.count():
-                try:
-                    t = more.first.inner_text(timeout=2000)
-                    if re.search(r"Hiện thêm|Show more", t, re.I):
-                        more.first.click()
-                        page.wait_for_timeout(1200)
-                except Exception:
-                    pass
-
-            if synthetic is not None:
-                _click_radio(dialog, "VIDEO_HAS_ALTERED_CONTENT_YES" if synthetic else "VIDEO_HAS_ALTERED_CONTENT_NO")
-
-            if tags:
-                tin = dialog.locator("ytcp-free-text-chip-bar input").first
-                try:
-                    tin.scroll_into_view_if_needed()
-                    tin.click()
-                    page.keyboard.insert_text(",".join(tags) + ",")
-                    page.keyboard.press("Enter")
-                    page.wait_for_timeout(800)
-                    txt = _visible_text(page, "ytcp-uploads-dialog ytcp-free-text-chip-bar")
-                    m = re.search(r"(\d+)/500", txt)
-                    if m and int(m.group(1)) > 500:
-                        log(f"[{name}]   ⚠️ Tag vượt 500 ký tự, xoá bớt tag cuối.")
-                        chips = dialog.locator("ytcp-free-text-chip-bar ytcp-chip")
-                        while chips.count() and int(re.search(r"(\d+)/500", _visible_text(page, "ytcp-uploads-dialog ytcp-free-text-chip-bar")).group(1)) > 500:
-                            chips.last.locator("#delete-icon, ytcp-icon-button").first.click()
-                            page.wait_for_timeout(200)
-                except Exception as e:
-                    log(f"[{name}]   ⚠️ Không điền được tag: {e}")
-
-            for _ in range(3):
-                dialog.locator("#next-button").click()
-                page.wait_for_timeout(2000)
-
             vis = {"public": "PUBLIC", "unlisted": "UNLISTED", "private": "PRIVATE"}.get(privacy, "PUBLIC")
-            if not _click_radio(dialog, vis):
+            found = False
+            for _ in range(8):
+                if page.evaluate("n => !!document.querySelector('ytcp-uploads-dialog tp-yt-paper-radio-button[name=\"'+n+'\"]')", vis):
+                    found = True
+                    break
+                page.evaluate("() => { const b=document.querySelector('ytcp-uploads-dialog #next-button'); b && b.click(); }")
+                page.wait_for_timeout(2500)
+            if not found:
                 raise RuntimeError("Không tìm thấy mục chọn chế độ hiển thị trong Studio.")
-            page.wait_for_timeout(800)
+            page.evaluate("n => document.querySelector('ytcp-uploads-dialog tp-yt-paper-radio-button[name=\"'+n+'\"]').click()", vis)
+            page.wait_for_timeout(1000)
 
             url = None
             try:
@@ -204,7 +205,7 @@ def studio_upload(ch, video_path, title, desc, tags, privacy, thumb_path, made_f
                     raise RuntimeError("Tải lên quá 3 giờ chưa xong.")
                 time.sleep(5)
 
-            dialog.locator("#done-button").click()
+            page.evaluate("() => document.querySelector('ytcp-uploads-dialog #done-button').click()")
             page.wait_for_timeout(3000)
             for _ in range(3):
                 anyway = page.locator("ytcp-button, button").filter(has_text=re.compile(r"Vẫn xuất bản|Publish anyway|Vẫn lưu|Save anyway", re.I))
@@ -228,6 +229,14 @@ def studio_upload(ch, video_path, title, desc, tags, privacy, thumb_path, made_f
             log(f"[{name}] ✅ Xong (Studio): {url}")
             return {"video_id": vid, "url": f"https://youtu.be/{vid}" if vid else url,
                     "title": title, "channel": name, "privacy": privacy, "method": "studio"}
+        except Exception:
+            if debug_dir:
+                try:
+                    os.makedirs(debug_dir, exist_ok=True)
+                    page.screenshot(path=os.path.join(debug_dir, "studio_error_%d.png" % int(time.time())), full_page=False)
+                except Exception:
+                    pass
+            raise
         finally:
             try:
                 page.close()

@@ -17,7 +17,7 @@ import traceback
 from datetime import datetime
 
 APP_NAME = "COD Uploader"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.1.1"
 APPDATA = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), APP_NAME)
 CONFIG_PATH = os.path.join(APPDATA, "config.json")
 TOKEN_DIR = os.path.join(APPDATA, "tokens")
@@ -187,7 +187,7 @@ def upload_job(key, ch, cfg, video_path, job, log):
             log(f"[{ch['name']}]   ⚠️ Chế độ Studio chưa hỗ trợ hẹn giờ – sẽ đăng theo 'privacy'.")
         res = studio_upload(ch, video_path, title, desc, tags, job.get("privacy", ch.get("privacy", "public")),
                             tpath, bool(job.get("made_for_kids", ch.get("made_for_kids", False))),
-                            job.get("synthetic_media", ch.get("synthetic_media", True)), STUDIO_PROFILE, log)
+                            job.get("synthetic_media", ch.get("synthetic_media", True)), STUDIO_PROFILE, log, debug_dir=os.path.join(os.path.dirname(video_path), "_failed"))
         res.update({"uploaded_at": now(), "warnings": []})
         return res
     from googleapiclient.http import MediaFileUpload
@@ -480,7 +480,7 @@ def run_gui():
     def refresh_channel(key):
         if cfg["channels"][key].get("method") == "studio":
             ok = os.path.isdir(os.path.join(STUDIO_PROFILE, "Default"))
-            status_vars[key].set("🌐 Đăng qua Studio" + (" – đã có hồ sơ Chrome" if ok else " – bấm Kết nối để đăng nhập"))
+            status_vars[key].set("🌐 Đăng qua Studio" + (" – ✅ đã kết nối (hồ sơ Chrome)" if ok else " – bấm Kết nối để đăng nhập"))
             return
         def work():
             try:
