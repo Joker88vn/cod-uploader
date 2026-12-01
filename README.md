@@ -1,6 +1,6 @@
 # COD Uploader
 
-App Windows tự động đăng video lên YouTube cho các kênh **Phương Nhi Bolero** và **COD Rock Ballad** (thêm kênh khác trong cấu hình).
+App Windows tự động đăng video lên YouTube (qua API hoặc qua YouTube Studio) cho các kênh **Phương Nhi Bolero** và **COD Rock Ballad** (thêm kênh khác trong cấu hình).
 
 ## Cách hoạt động
 ```
@@ -36,3 +36,7 @@ Nút **Sửa cấu hình kênh** mở `%APPDATA%\COD Uploader\config.json`: tag 
 }
 ```
 Chỉ `title` là bắt buộc. `publish_at` để hẹn giờ.
+
+## Chế độ đăng qua YouTube Studio (v1.1)
+Kênh có `"method": "studio"` (mặc định: COD Rock Ballad) được đăng bằng cách app tự thao tác trên YouTube Studio trong một cửa sổ Chrome riêng (hồ sơ `%APPDATA%\COD Uploader\studio_chrome`).
+Lần đầu: bấm **Kết nối** ở dòng kênh đó → đăng nhập tài khoản có quyền với kênh → đóng cửa sổ Chrome đó. Chế độ này chưa hỗ trợ hẹn giờ.

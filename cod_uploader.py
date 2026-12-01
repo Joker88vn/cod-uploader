@@ -17,10 +17,11 @@ import traceback
 from datetime import datetime
 
 APP_NAME = "COD Uploader"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 APPDATA = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), APP_NAME)
 CONFIG_PATH = os.path.join(APPDATA, "config.json")
 TOKEN_DIR = os.path.join(APPDATA, "tokens")
+STUDIO_PROFILE = os.path.join(APPDATA, "studio_chrome")
 LOG_PATH = os.path.join(APPDATA, "uploader.log")
 SCOPES = [
     "https://www.googleapis.com/auth/youtube.upload",
@@ -53,6 +54,7 @@ DEFAULT_CONFIG = {
         "CODRockBallad": {
             "name": "COD Rock Ballad",
             "channel_id": "UCdiPsNr0nPRsiYSp9JWdtAw",
+            "method": "studio",
             "privacy": "public",
             "category_id": "10",
             "language": "vi",
@@ -84,6 +86,16 @@ def load_config():
         cfg = json.load(f)
     for k, v in DEFAULT_CONFIG.items():
         cfg.setdefault(k, v)
+    changed = False
+    for key, dch in DEFAULT_CONFIG["channels"].items():
+        ch = cfg["channels"].setdefault(key, dict(dch))
+        for k, v in dch.items():
+            if k not in ch:
+                ch[k] = v
+                changed = True
+    if changed:
+        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
     return cfg
 
 
@@ -154,7 +166,30 @@ def channel_info(yt):
     return items[0]["id"], items[0]["snippet"]["title"]
 
 
+def build_meta(ch, video_path, job):
+    title = str(job.get("title") or os.path.splitext(os.path.basename(video_path))[0])[:100]
+    desc = str(job.get("description", "")).strip()
+    footer = ch.get("description_footer", "")
+    if footer and job.get("append_footer", True) and footer.strip() not in desc:
+        desc = (desc + "\n\n" + footer).strip()
+    desc = desc.replace("<", "‹").replace(">", "›")[:5000]
+    tags = merge_tags(job.get("tags"), ch.get("default_tags") if job.get("use_default_tags", True) else [])
+    return title, desc, tags
+
+
 def upload_job(key, ch, cfg, video_path, job, log):
+    if ch.get("method") == "studio":
+        from studio_upload import studio_upload
+        title, desc, tags = build_meta(ch, video_path, job)
+        thumb = job.get("thumbnail")
+        tpath = (thumb if os.path.isabs(thumb) else os.path.join(os.path.dirname(video_path), thumb)) if thumb else None
+        if job.get("publish_at"):
+            log(f"[{ch['name']}]   ⚠️ Chế độ Studio chưa hỗ trợ hẹn giờ – sẽ đăng theo 'privacy'.")
+        res = studio_upload(ch, video_path, title, desc, tags, job.get("privacy", ch.get("privacy", "public")),
+                            tpath, bool(job.get("made_for_kids", ch.get("made_for_kids", False))),
+                            job.get("synthetic_media", ch.get("synthetic_media", True)), STUDIO_PROFILE, log)
+        res.update({"uploaded_at": now(), "warnings": []})
+        return res
     from googleapiclient.http import MediaFileUpload
     from googleapiclient.errors import HttpError
     yt = youtube_for(key, cfg)
@@ -443,6 +478,10 @@ def run_gui():
     status_vars = {}
 
     def refresh_channel(key):
+        if cfg["channels"][key].get("method") == "studio":
+            ok = os.path.isdir(os.path.join(STUDIO_PROFILE, "Default"))
+            status_vars[key].set("🌐 Đăng qua Studio" + (" – đã có hồ sơ Chrome" if ok else " – bấm Kết nối để đăng nhập"))
+            return
         def work():
             try:
                 yt = youtube_for(key, cfg)
@@ -457,6 +496,17 @@ def run_gui():
         threading.Thread(target=work, daemon=True).start()
 
     def connect(key):
+        if cfg["channels"][key].get("method") == "studio":
+            def w2():
+                try:
+                    from studio_upload import launch_browser
+                    launch_browser(STUDIO_PROFILE, "https://studio.youtube.com")
+                    log("Đã mở Chrome của app. Đăng nhập tài khoản quản lý kênh " + cfg["channels"][key]["name"] + " rồi đóng cửa sổ Chrome đó (chỉ làm 1 lần).")
+                except Exception as e:
+                    log(f"❌ {e}")
+                refresh_channel(key)
+            threading.Thread(target=w2, daemon=True).start()
+            return
         def work():
             try:
                 log(f"Mở trình duyệt để đăng nhập kênh {cfg['channels'][key]['name']}... (chọn đúng kênh)")
