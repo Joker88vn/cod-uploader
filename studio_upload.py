@@ -28,13 +28,16 @@ FILL_JS = r"""async (a) => {
   let cnt = '';
   if (a.tags) {
     const tin = d.querySelector('ytcp-free-text-chip-bar input');
+    const bar0 = d.querySelector('ytcp-free-text-chip-bar');
+    for (let i = 0; i < 80 && bar0; i++) { const c = bar0.querySelectorAll('ytcp-chip'); if (!c.length) break;
+      const x = c[c.length - 1].querySelector('#delete-icon, ytcp-icon-button, tp-yt-iron-icon'); if (!x) break; x.click(); await S(60); }
     if (tin) { tin.focus(); tin.value = a.tags; tin.dispatchEvent(new Event('input', {bubbles: true}));
       tin.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', keyCode: 13, bubbles: true})); await S(600);
       const bar = d.querySelector('ytcp-free-text-chip-bar');
-      const over = () => { const m = bar.innerText.match(/(\d+)\/500/); return m && +m[1] > 500; };
+      const over = () => { const m = d.innerText.match(/(\d+)\/500/); return m && +m[1] > 500; };
       while (over()) { const chips = bar.querySelectorAll('ytcp-chip'); if (!chips.length) break;
         const x = chips[chips.length - 1].querySelector('#delete-icon, ytcp-icon-button, tp-yt-iron-icon'); if (!x) break; x.click(); await S(150); }
-      cnt = (bar.innerText.match(/\d+\/500/) || [''])[0]; }
+      cnt = (d.innerText.match(/\d+\/500/) || [''])[0]; }
   }
   return {title: boxes[0].innerText.slice(0, 40), kids: !!kid, tags: cnt};
 }"""
