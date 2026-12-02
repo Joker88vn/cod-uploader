@@ -17,7 +17,7 @@ import traceback
 from datetime import datetime
 
 APP_NAME = "COD Uploader"
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.1.2"
 APPDATA = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), APP_NAME)
 CONFIG_PATH = os.path.join(APPDATA, "config.json")
 TOKEN_DIR = os.path.join(APPDATA, "tokens")
@@ -438,8 +438,24 @@ def set_autostart(on):
 
 
 # ----------------------------------------------------------------- GUI
+def single_instance():
+    import socket as _s
+    global _LOCK_SOCK
+    _LOCK_SOCK = _s.socket(_s.AF_INET, _s.SOCK_STREAM)
+    try:
+        _LOCK_SOCK.bind(("127.0.0.1", 9334))
+        return True
+    except OSError:
+        return False
+
+
 def run_gui():
     import tkinter as tk
+    if not single_instance():
+        from tkinter import messagebox
+        r = tk.Tk(); r.withdraw()
+        messagebox.showinfo(APP_NAME, "COD Uploader đang chạy rồi (xem trên thanh tác vụ).")
+        return
     from tkinter import ttk, messagebox, filedialog
 
     cfg = load_config()

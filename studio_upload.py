@@ -81,6 +81,22 @@ def launch_browser(profile_dir, url="https://studio.youtube.com"):
     raise RuntimeError("Không mở được Chrome để đăng qua Studio.")
 
 
+def _cdp_set_files(page, ctx, js_expr, path):
+    """Gán file bằng CDP (trình duyệt tự đọc file trên máy) – không giới hạn 50 MB."""
+    cdp = ctx.new_cdp_session(page)
+    try:
+        r = cdp.send("Runtime.evaluate", {"expression": js_expr})
+        oid = r.get("result", {}).get("objectId")
+        if not oid:
+            raise RuntimeError("Không tìm thấy ô chọn file trong Studio.")
+        cdp.send("DOM.setFileInputFiles", {"files": [os.path.abspath(path)], "objectId": oid})
+    finally:
+        try:
+            cdp.detach()
+        except Exception:
+            pass
+
+
 def _visible_text(page, sel):
     try:
         return page.locator(sel).first.inner_text(timeout=2000)
@@ -150,7 +166,7 @@ def studio_upload(ch, video_path, title, desc, tags, privacy, thumb_path, made_f
                 picker.first.wait_for(state="attached", timeout=30000)
 
             log(f"[{name}] Bắt đầu tải lên (Studio): {title} ({os.path.getsize(video_path)/1048576:.1f} MB)")
-            picker.first.set_input_files(video_path)
+            _cdp_set_files(page, ctx, "document.querySelector('ytcp-uploads-file-picker input[type=\"file\"]') || document.querySelector('input[name=\"Filedata\"]')", video_path)
             page.locator("ytcp-uploads-dialog #title-textarea #textbox").wait_for(timeout=120000)
             page.wait_for_timeout(2500)
 
@@ -164,7 +180,7 @@ def studio_upload(ch, video_path, title, desc, tags, privacy, thumb_path, made_f
 
             if thumb_path and os.path.exists(thumb_path):
                 try:
-                    dialog.locator('input#file-loader, input[type="file"][accept*="image"]').first.set_input_files(thumb_path)
+                    _cdp_set_files(page, ctx, "document.querySelector('ytcp-uploads-dialog input#file-loader') || document.querySelector('ytcp-uploads-dialog input[type=\"file\"][accept*=\"image\"]')", thumb_path)
                     page.wait_for_timeout(3000)
                     log(f"[{name}]   Đã đặt ảnh bìa.")
                 except Exception as e:
