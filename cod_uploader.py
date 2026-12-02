@@ -17,7 +17,7 @@ import traceback
 from datetime import datetime
 
 APP_NAME = "COD Uploader"
-APP_VERSION = "1.1.2"
+APP_VERSION = "1.2.0"
 APPDATA = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), APP_NAME)
 CONFIG_PATH = os.path.join(APPDATA, "config.json")
 TOKEN_DIR = os.path.join(APPDATA, "tokens")
@@ -27,6 +27,67 @@ SCOPES = [
     "https://www.googleapis.com/auth/youtube.upload",
     "https://www.googleapis.com/auth/youtube",
 ]
+REPO = "Joker88vn/cod-uploader"
+BUSY = threading.Event()
+
+
+def build_number():
+    for base in (getattr(sys, "_MEIPASS", ""), os.path.dirname(os.path.abspath(__file__))):
+        p = os.path.join(base, "build.txt")
+        if base and os.path.exists(p):
+            try:
+                return int(open(p).read().strip())
+            except Exception:
+                pass
+    return 0
+
+
+def kill_other_instances():
+    """Tắt các bản COD Uploader cũ đang chạy (trừ chính mình)."""
+    if os.name != "nt" or not getattr(sys, "frozen", False):
+        return
+    me, parent = os.getpid(), os.getppid()
+    name = os.path.basename(sys.executable)
+    subprocess.run(["taskkill", "/F", "/IM", name, "/FI", f"PID ne {me}", "/FI", f"PID ne {parent}"],
+                   capture_output=True, creationflags=0x08000000)
+    time.sleep(1.5)
+
+
+def check_update(log, force=False):
+    """Tự cập nhật từ GitHub Releases khi có bản mới và app đang rảnh."""
+    import urllib.request
+    if not getattr(sys, "frozen", False):
+        return
+    try:
+        req = urllib.request.Request(f"https://api.github.com/repos/{REPO}/releases/latest",
+                                     headers={"User-Agent": "COD-Uploader"})
+        rel = json.load(urllib.request.urlopen(req, timeout=20))
+        latest = int(rel["tag_name"].rsplit(".", 1)[-1])
+        if latest <= build_number():
+            return
+        if BUSY.is_set():
+            return
+        url = next(a["browser_download_url"] for a in rel["assets"] if a["name"].lower().endswith(".exe"))
+        exe = sys.executable
+        new = exe + ".new"
+        log(f"⬇️ Có bản mới (build {latest}), đang tải về...")
+        urllib.request.urlretrieve(url, new)
+        if os.path.getsize(new) < 5_000_000:
+            raise RuntimeError("File tải về không hợp lệ")
+        bat = os.path.join(os.environ.get("TEMP", APPDATA), "cod_uploader_update.bat")
+        with open(bat, "w", encoding="utf-8") as f:
+            f.write(f'@echo off\r\ntimeout /t 3 /nobreak >nul\r\n'
+                    f'taskkill /F /PID {os.getpid()} >nul 2>&1\r\ntaskkill /F /PID {os.getppid()} >nul 2>&1\r\n'
+                    f'timeout /t 2 /nobreak >nul\r\n'
+                    f'move /Y "{new}" "{exe}" >nul\r\nstart "" "{exe}"\r\ndel "%~f0"\r\n')
+        log("🔄 Cập nhật xong, app sẽ tự khởi động lại.")
+        subprocess.Popen(["cmd", "/c", bat], creationflags=0x08000000 | 0x00000008)
+        time.sleep(1)
+        os._exit(0)
+    except Exception as e:
+        log(f"⚠️ Kiểm tra cập nhật lỗi: {e}")
+
+
 VIDEO_EXTS = (".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v")
 
 DEFAULT_CONFIG = {
@@ -376,6 +437,7 @@ class Watcher(threading.Thread):
                     stem = os.path.splitext(os.path.basename(jpath))[0]
                     thumb = job.get("thumbnail")
                     tpath = os.path.join(folder, thumb) if thumb and not os.path.isabs(thumb) else None
+                    BUSY.set()
                     try:
                         res = upload_job(key, ch, self.cfg, vpath, job, self.log)
                         res.update({"ok": True, "job": stem, "channel_key": key})
@@ -391,6 +453,8 @@ class Watcher(threading.Thread):
                         json.dump(err, open(rpath, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
                         self.move_all(os.path.join(folder, "_failed"), vpath, jpath, rpath, tpath)
                         self.write_status(err)
+                    finally:
+                        BUSY.clear()
             self.stop_evt.wait(self.cfg.get("poll_seconds", 20))
         self.log("Đã dừng theo dõi.")
 
@@ -451,6 +515,7 @@ def single_instance():
 
 def run_gui():
     import tkinter as tk
+    kill_other_instances()
     if not single_instance():
         from tkinter import messagebox
         r = tk.Tk(); r.withdraw()
@@ -471,7 +536,7 @@ def run_gui():
             pass
 
     root = tk.Tk()
-    root.title(f"{APP_NAME} {APP_VERSION}")
+    root.title(f"{APP_NAME} {APP_VERSION} (build {build_number()})")
     root.geometry("820x560")
     root.configure(bg="#14161c")
     style = ttk.Style()
@@ -605,6 +670,13 @@ def run_gui():
     log("👉 Bấm 'Kết nối' cho từng kênh để đăng nhập (chỉ làm 1 lần).")
     if cfg.get("auto_start_watch", True):
         start()
+
+    def updater():
+        time.sleep(30)
+        while True:
+            check_update(log)
+            time.sleep(1800)
+    threading.Thread(target=updater, daemon=True).start()
     if "--minimized" in sys.argv:
         root.iconify()
     root.mainloop()
