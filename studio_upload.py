@@ -199,8 +199,11 @@ def _set_schedule(page, dt, log, name):
     if page.evaluate("() => { const p=document.querySelector('ytcp-date-picker'); return !!(p && p.offsetParent); }"):
         page.keyboard.press("Escape")   # chỉ đóng lịch chọn ngày, không đóng hộp tải lên
         page.wait_for_timeout(800)
-    tin = page.locator(f"{d} #time-of-day-container input").first
-    curt = tin.input_value()
+    # ô giờ bị Studio vẽ lại liên tục -> chọn bằng JS ô đang hiển thị, rồi gõ phím
+    TIME_JS = """(act) => { const d=document.querySelector('ytcp-uploads-dialog');
+        const ins=[...d.querySelectorAll('#time-of-day-container input')].filter(i=>i.offsetParent && !i.disabled);
+        const i=ins[0]; if(!i) return null; if(act){ i.scrollIntoView({block:'center'}); i.focus(); i.select(); } return i.value; }"""
+    curt = page.evaluate(TIME_JS, False) or ""
     if re.search(r"AM|PM|SA|CH", curt, re.I):
         h12 = dt.hour % 12 or 12
         ttxt = f"{h12}:{dt.minute:02d} " + ("PM" if dt.hour >= 12 else "AM")
@@ -208,13 +211,17 @@ def _set_schedule(page, dt, log, name):
             ttxt = f"{h12}:{dt.minute:02d} " + ("CH" if dt.hour >= 12 else "SA")
     else:
         ttxt = f"{dt.hour:02d}:{dt.minute:02d}"
-    tin.click()
-    page.keyboard.press("Control+A")
-    page.keyboard.type(ttxt, delay=40)
-    page.keyboard.press("Tab")
-    page.wait_for_timeout(1200)
-    got_d = trig.inner_text().strip()
-    got_t = tin.input_value().strip()
+    for _ in range(3):
+        if page.evaluate(TIME_JS, True) is None:
+            raise RuntimeError("Không tìm thấy ô giờ lên lịch trong Studio.")
+        page.keyboard.press("Control+A")
+        page.keyboard.type(ttxt, delay=40)
+        page.keyboard.press("Enter")
+        page.wait_for_timeout(1200)
+        if (page.evaluate(TIME_JS, False) or "").replace(" ", "") == ttxt.replace(" ", ""):
+            break
+    got_d = page.evaluate("() => document.querySelector('ytcp-uploads-dialog #datepicker-trigger').innerText.trim()")
+    got_t = (page.evaluate(TIME_JS, False) or "").strip()
     log(f"[{name}]   Lên lịch: {got_d} {got_t}")
     if got_d.replace(" ", "") != dtxt.replace(" ", "") or got_t.replace(" ", "") != ttxt.replace(" ", ""):
         raise RuntimeError(f"Không đặt được lịch đăng (muốn {dtxt} {ttxt}, Studio đang là {got_d} {got_t}).")
@@ -231,6 +238,7 @@ def studio_upload(ch, video_path, title, desc, tags, privacy, thumb_path, made_f
         ctx = browser.contexts[0] if browser.contexts else browser.new_context()
         page = ctx.new_page()
         page.set_default_timeout(60000)
+        started = False
         try:
             up_url = f"https://studio.youtube.com/channel/{cid}/videos/upload?d=ud"
             page.goto(up_url, wait_until="domcontentloaded")
@@ -247,6 +255,7 @@ def studio_upload(ch, video_path, title, desc, tags, privacy, thumb_path, made_f
                 picker.first.wait_for(state="attached", timeout=30000)
 
             log(f"[{name}] Bắt đầu tải lên (Studio): {title} ({os.path.getsize(video_path)/1048576:.1f} MB)")
+            started = True
             _cdp_set_files(page, ctx, "document.querySelector('ytcp-uploads-file-picker input[type=\"file\"]') || document.querySelector('input[name=\"Filedata\"]')", video_path)
             page.locator("ytcp-uploads-dialog #title-textarea #textbox").wait_for(timeout=120000)
             page.wait_for_timeout(2500)
@@ -334,6 +343,19 @@ def studio_upload(ch, video_path, title, desc, tags, privacy, thumb_path, made_f
                     "title": title, "channel": name, "privacy": "scheduled" if sched else privacy,
                     "publish_at": publish_at if sched else None, "method": "studio"}
         except Exception:
+            if started:
+                # lỗi giữa chừng: vẫn chờ tải xong rồi mới đóng Chrome để bản nháp trên Studio dùng được
+                try:
+                    log(f"[{name}]   Có lỗi – chờ tải video lên xong để giữ bản nháp trong Studio...")
+                    t1 = time.time()
+                    while time.time() - t1 < 2 * 3600:
+                        txt = _visible_text(page, "ytcp-uploads-dialog ytcp-video-upload-progress") or _visible_text(page, "ytcp-uploads-dialog .left-button-area")
+                        m = re.search(r"(\d+)\s*%", txt)
+                        if not ((m and int(m.group(1)) < 100) or re.search(r"Đang tải lên|Uploading", txt, re.I)):
+                            break
+                        time.sleep(5)
+                except Exception:
+                    pass
             if debug_dir:
                 try:
                     os.makedirs(debug_dir, exist_ok=True)

@@ -17,7 +17,7 @@ import traceback
 from datetime import datetime
 
 APP_NAME = "COD Uploader"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.3.1"
 APPDATA = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), APP_NAME)
 CONFIG_PATH = os.path.join(APPDATA, "config.json")
 TOKEN_DIR = os.path.join(APPDATA, "tokens")
@@ -81,7 +81,10 @@ def check_update(log, force=False):
                     f'timeout /t 2 /nobreak >nul\r\n'
                     f'move /Y "{new}" "{exe}" >nul\r\nstart "" "{exe}"\r\ndel "%~f0"\r\n')
         log("🔄 Cập nhật xong, app sẽ tự khởi động lại.")
-        subprocess.Popen(["cmd", "/c", bat], creationflags=0x08000000 | 0x00000008)
+        # bản exe mới phải chạy như một tiến trình độc lập: bỏ biến môi trường PyInstaller của bản cũ
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("_MEI", "_PYI"))}
+        env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+        subprocess.Popen(["cmd", "/c", bat], creationflags=0x08000000 | 0x00000008, env=env)
         time.sleep(1)
         os._exit(0)
     except Exception as e:
