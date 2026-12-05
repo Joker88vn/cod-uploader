@@ -317,25 +317,32 @@ def studio_upload(ch, video_path, title, desc, tags, privacy, thumb_path, made_f
                     raise RuntimeError("Tải lên quá 3 giờ chưa xong.")
                 time.sleep(5)
 
-            page.evaluate("() => document.querySelector('ytcp-uploads-dialog #done-button').click()")
-            page.wait_for_timeout(3000)
-            for _ in range(3):
-                anyway = page.locator("ytcp-button, button").filter(has_text=re.compile(r"Vẫn xuất bản|Publish anyway|Vẫn lưu|Save anyway", re.I))
+            share = page.locator("ytcp-video-share-dialog")
+            ok = False
+            for attempt in range(4):
+                page.evaluate("() => { const b=document.querySelector('ytcp-uploads-dialog #done-button'); b && b.click(); }")
+                page.wait_for_timeout(3000)
+                anyway = page.locator("ytcp-button, button").filter(has_text=re.compile(r"Vẫn xuất bản|Publish anyway|Vẫn lưu|Save anyway|Vẫn lên lịch|Schedule anyway", re.I))
                 if anyway.count() and anyway.first.is_visible():
                     anyway.first.click()
                     page.wait_for_timeout(3000)
+                try:
+                    share.wait_for(state="visible", timeout=30000)
+                    ok = True
                     break
-                page.wait_for_timeout(1000)
-
-            share = page.locator("ytcp-video-share-dialog")
+                except Exception:
+                    log(f"[{name}]   Chưa thấy xác nhận xuất bản/lên lịch, thử bấm lại ({attempt + 1})...")
+            if not ok:
+                raise RuntimeError("Đã bấm Xuất bản/Lên lịch nhưng Studio không xác nhận – video có thể vẫn là bản nháp.")
+            txt = share.first.inner_text(timeout=5000)
+            log(f"[{name}]   Studio: {' '.join(txt.split())[:120]}")
             try:
-                share.wait_for(state="visible", timeout=60000)
                 href = share.locator('a[href*="youtu"]').first.get_attribute("href", timeout=5000)
                 url = href or url
             except Exception:
                 pass
             if not url:
-                raise RuntimeError("Đã bấm Xuất bản nhưng không xác nhận được video (kiểm tra lại trong Studio).")
+                raise RuntimeError("Không lấy được link video sau khi xuất bản.")
             vid = re.search(r"(?:youtu\.be/|shorts/|v=)([\w-]{11})", url)
             vid = vid.group(1) if vid else ""
             log(f"[{name}] ✅ Xong (Studio): {url}")
