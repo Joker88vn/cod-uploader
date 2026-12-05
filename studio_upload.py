@@ -196,9 +196,10 @@ def _set_schedule(page, dt, log, name):
     page.keyboard.type(dtxt, delay=40)
     page.keyboard.press("Enter")
     page.wait_for_timeout(1000)
-    if page.evaluate("() => { const p=document.querySelector('ytcp-date-picker'); return !!(p && p.offsetParent); }"):
-        page.keyboard.press("Escape")   # chỉ đóng lịch chọn ngày, không đóng hộp tải lên
-        page.wait_for_timeout(800)
+    # KHÔNG bấm Escape: Escape đóng luôn hộp tải lên -> video thành bản nháp.
+    # Enter đã đóng lịch chọn ngày; nếu còn mở thì bấm vào tiêu đề mục Lên lịch để đóng.
+    page.evaluate("() => { const t=document.querySelector('ytcp-uploads-dialog #second-container #visibility-title'); t && t.click(); }")
+    page.wait_for_timeout(800)
     # ô giờ bị Studio vẽ lại liên tục -> chọn bằng JS ô đang hiển thị, rồi gõ phím
     TIME_JS = """(act) => { const d=document.querySelector('ytcp-uploads-dialog');
         const ins=[...d.querySelectorAll('#time-of-day-container input')].filter(i=>i.offsetParent && !i.disabled);
