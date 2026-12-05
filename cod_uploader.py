@@ -17,7 +17,7 @@ import traceback
 from datetime import datetime
 
 APP_NAME = "COD Uploader"
-APP_VERSION = "1.3.3"
+APP_VERSION = "1.3.4"
 APPDATA = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), APP_NAME)
 CONFIG_PATH = os.path.join(APPDATA, "config.json")
 TOKEN_DIR = os.path.join(APPDATA, "tokens")

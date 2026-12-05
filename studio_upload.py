@@ -221,6 +221,16 @@ def _set_schedule(page, dt, log, name):
         page.wait_for_timeout(1200)
         if (page.evaluate(TIME_JS, False) or "").replace(" ", "") == ttxt.replace(" ", ""):
             break
+        # cách 2: mở danh sách giờ của Studio và bấm đúng mục (vd "20:00")
+        page.evaluate("""(t) => { const d=document.querySelector('ytcp-uploads-dialog');
+            const i=[...d.querySelectorAll('#time-of-day-container input')].filter(x=>x.offsetParent && !x.disabled)[0];
+            if(!i) return; i.click(); i.focus(); }""", ttxt)
+        page.wait_for_timeout(800)
+        page.evaluate("""(t) => { const os=[...document.querySelectorAll('tp-yt-paper-item, [role=option]')].filter(o=>o.innerText.trim()===t);
+            const o=os.find(x=>x.offsetParent)||os[0]; o && o.click(); }""", ttxt)
+        page.wait_for_timeout(1000)
+        if (page.evaluate(TIME_JS, False) or "").replace(" ", "") == ttxt.replace(" ", ""):
+            break
     got_d = page.evaluate("() => document.querySelector('ytcp-uploads-dialog #datepicker-trigger').innerText.trim()")
     got_t = (page.evaluate(TIME_JS, False) or "").strip()
     log(f"[{name}]   Lên lịch: {got_d} {got_t}")
