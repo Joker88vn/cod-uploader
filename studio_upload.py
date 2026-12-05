@@ -13,6 +13,26 @@ import time
 
 PORT = 9333
 
+# Bước "Mức độ phù hợp để chạy quảng cáo" (kênh bật kiếm tiền): phải tick
+# "Không chứa nội dung nào ở trên" + "Gửi thông tin đánh giá" thì nút Tiếp mới bấm được.
+ADVANCE_JS = r"""async () => {
+  const S = ms => new Promise(r => setTimeout(r, ms));
+  const d = document.querySelector('ytcp-uploads-dialog');
+  const out = [];
+  const q = d && d.querySelector('ytpp-self-certification-questionnaire');
+  if (q && q.offsetParent !== null) {
+    const cb = q.querySelector('ytcp-checkbox-lit #checkbox, ytcp-checkbox-lit [role="checkbox"]');
+    if (cb && cb.getAttribute('aria-checked') !== 'true') { cb.click(); await S(800); out.push('ads:none'); }
+    const sb = d.querySelector('#submit-questionnaire-button');
+    if (sb && sb.getAttribute('aria-disabled') !== 'true' && !sb.hasAttribute('disabled')) {
+      (sb.querySelector('button') || sb).click(); await S(2500); out.push('ads:submit');
+    }
+  }
+  const nb = d && d.querySelector('#next-button');
+  if (nb) { nb.click(); out.push('next'); }
+  return out.join(',');
+}"""
+
 FILL_JS = r"""async (a) => {
   const S = ms => new Promise(r => setTimeout(r, ms));
   const d = document.querySelector('ytcp-uploads-dialog');
@@ -142,8 +162,66 @@ def _switch_channel(page, ch_name, log):
     return False
 
 
+def _parse_publish_at(publish_at):
+    from datetime import datetime
+    if not publish_at:
+        return None
+    dt = datetime.fromisoformat(str(publish_at).replace("Z", "+00:00"))
+    if dt.tzinfo is not None:
+        dt = dt.astimezone().replace(tzinfo=None)   # giờ của máy (Studio hiển thị theo múi giờ kênh/máy)
+    return dt
+
+
+def _set_schedule(page, dt, log, name):
+    """Chọn 'Lên lịch' ở bước Chế độ hiển thị: ngày + giờ."""
+    d = "ytcp-uploads-dialog"
+    page.evaluate("""() => { const d=document.querySelector('ytcp-uploads-dialog');
+        const c=d.querySelector('#second-container');
+        const b=d.querySelector('#second-container-expand-button');
+        if (c && !c.querySelector('ytcp-datetime-picker')?.offsetParent && b) b.click(); }""")
+    page.wait_for_timeout(1500)
+    trig = page.locator(f"{d} #datepicker-trigger").first
+    trig.wait_for(state="visible", timeout=15000)
+    cur = trig.inner_text()
+    if "thg" in cur:
+        dtxt = f"{dt.day} thg {dt.month}, {dt.year}"
+    else:
+        dtxt = dt.strftime("%b ") + f"{dt.day}, {dt.year}"
+    trig.click()
+    page.wait_for_timeout(1200)
+    inp = page.locator("ytcp-date-picker input").first
+    inp.wait_for(state="visible", timeout=10000)
+    inp.click()
+    page.keyboard.press("Control+A")
+    page.keyboard.type(dtxt, delay=40)
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(1000)
+    if page.evaluate("() => { const p=document.querySelector('ytcp-date-picker'); return !!(p && p.offsetParent); }"):
+        page.keyboard.press("Escape")   # chỉ đóng lịch chọn ngày, không đóng hộp tải lên
+        page.wait_for_timeout(800)
+    tin = page.locator(f"{d} #time-of-day-container input").first
+    curt = tin.input_value()
+    if re.search(r"AM|PM|SA|CH", curt, re.I):
+        h12 = dt.hour % 12 or 12
+        ttxt = f"{h12}:{dt.minute:02d} " + ("PM" if dt.hour >= 12 else "AM")
+        if re.search(r"SA|CH", curt):
+            ttxt = f"{h12}:{dt.minute:02d} " + ("CH" if dt.hour >= 12 else "SA")
+    else:
+        ttxt = f"{dt.hour:02d}:{dt.minute:02d}"
+    tin.click()
+    page.keyboard.press("Control+A")
+    page.keyboard.type(ttxt, delay=40)
+    page.keyboard.press("Tab")
+    page.wait_for_timeout(1200)
+    got_d = trig.inner_text().strip()
+    got_t = tin.input_value().strip()
+    log(f"[{name}]   Lên lịch: {got_d} {got_t}")
+    if got_d.replace(" ", "") != dtxt.replace(" ", "") or got_t.replace(" ", "") != ttxt.replace(" ", ""):
+        raise RuntimeError(f"Không đặt được lịch đăng (muốn {dtxt} {ttxt}, Studio đang là {got_d} {got_t}).")
+
+
 def studio_upload(ch, video_path, title, desc, tags, privacy, thumb_path, made_for_kids,
-                  synthetic, profile_dir, log, keep_open=False, debug_dir=None):
+                  synthetic, profile_dir, log, keep_open=False, debug_dir=None, publish_at=None):
     from playwright.sync_api import sync_playwright
     name = ch["name"]
     cid = ch["channel_id"]
@@ -191,15 +269,21 @@ def studio_upload(ch, video_path, title, desc, tags, privacy, thumb_path, made_f
 
             vis = {"public": "PUBLIC", "unlisted": "UNLISTED", "private": "PRIVATE"}.get(privacy, "PUBLIC")
             found = False
-            for _ in range(8):
+            for _ in range(14):
                 if page.evaluate("n => !!document.querySelector('ytcp-uploads-dialog tp-yt-paper-radio-button[name=\"'+n+'\"]')", vis):
                     found = True
                     break
-                page.evaluate("() => { const b=document.querySelector('ytcp-uploads-dialog #next-button'); b && b.click(); }")
+                step = page.evaluate(ADVANCE_JS)
+                if "ads" in step:
+                    log(f"[{name}]   Đã khai báo mức độ phù hợp quảng cáo (không chứa nội dung nhạy cảm).")
                 page.wait_for_timeout(2500)
             if not found:
                 raise RuntimeError("Không tìm thấy mục chọn chế độ hiển thị trong Studio.")
-            page.evaluate("n => document.querySelector('ytcp-uploads-dialog tp-yt-paper-radio-button[name=\"'+n+'\"]').click()", vis)
+            sched = _parse_publish_at(publish_at)
+            if sched:
+                _set_schedule(page, sched, log, name)
+            else:
+                page.evaluate("n => document.querySelector('ytcp-uploads-dialog tp-yt-paper-radio-button[name=\"'+n+'\"]').click()", vis)
             page.wait_for_timeout(1000)
 
             url = None
@@ -247,7 +331,8 @@ def studio_upload(ch, video_path, title, desc, tags, privacy, thumb_path, made_f
             vid = vid.group(1) if vid else ""
             log(f"[{name}] ✅ Xong (Studio): {url}")
             return {"video_id": vid, "url": f"https://youtu.be/{vid}" if vid else url,
-                    "title": title, "channel": name, "privacy": privacy, "method": "studio"}
+                    "title": title, "channel": name, "privacy": "scheduled" if sched else privacy,
+                    "publish_at": publish_at if sched else None, "method": "studio"}
         except Exception:
             if debug_dir:
                 try:

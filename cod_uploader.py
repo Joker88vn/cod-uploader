@@ -17,7 +17,7 @@ import traceback
 from datetime import datetime
 
 APP_NAME = "COD Uploader"
-APP_VERSION = "1.2.1"
+APP_VERSION = "1.3.0"
 APPDATA = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), APP_NAME)
 CONFIG_PATH = os.path.join(APPDATA, "config.json")
 TOKEN_DIR = os.path.join(APPDATA, "tokens")
@@ -244,11 +244,11 @@ def upload_job(key, ch, cfg, video_path, job, log):
         title, desc, tags = build_meta(ch, video_path, job)
         thumb = job.get("thumbnail")
         tpath = (thumb if os.path.isabs(thumb) else os.path.join(os.path.dirname(video_path), thumb)) if thumb else None
-        if job.get("publish_at"):
-            log(f"[{ch['name']}]   ⚠️ Chế độ Studio chưa hỗ trợ hẹn giờ – sẽ đăng theo 'privacy'.")
         res = studio_upload(ch, video_path, title, desc, tags, job.get("privacy", ch.get("privacy", "public")),
                             tpath, bool(job.get("made_for_kids", ch.get("made_for_kids", False))),
-                            job.get("synthetic_media", ch.get("synthetic_media", True)), STUDIO_PROFILE, log, debug_dir=os.path.join(os.path.dirname(video_path), "_failed"))
+                            job.get("synthetic_media", ch.get("synthetic_media", True)), STUDIO_PROFILE, log,
+                            debug_dir=os.path.join(os.path.dirname(job.get("_job_path") or video_path), "_failed"),
+                            publish_at=job.get("publish_at"))
         res.update({"uploaded_at": now(), "warnings": []})
         return res
     from googleapiclient.http import MediaFileUpload
@@ -435,6 +435,9 @@ class Watcher(threading.Thread):
                     if not (self.stable(vpath) and self.stable(jpath)):
                         continue
                     stem = os.path.splitext(os.path.basename(jpath))[0]
+                    job["_job_path"] = jpath
+                    # video/ảnh bìa nằm ngoài thư mục theo dõi (đường dẫn tuyệt đối) thì để nguyên chỗ cũ
+                    mv_v = vpath if os.path.normcase(os.path.dirname(os.path.abspath(vpath))) == os.path.normcase(os.path.abspath(folder)) else None
                     thumb = job.get("thumbnail")
                     tpath = os.path.join(folder, thumb) if thumb and not os.path.isabs(thumb) else None
                     BUSY.set()
@@ -443,7 +446,7 @@ class Watcher(threading.Thread):
                         res.update({"ok": True, "job": stem, "channel_key": key})
                         rpath = os.path.join(folder, stem + ".result.json")
                         json.dump(res, open(rpath, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
-                        self.move_all(os.path.join(folder, "_done"), vpath, jpath, rpath, tpath)
+                        self.move_all(os.path.join(folder, "_done"), mv_v, jpath, rpath, tpath)
                         self.write_status(res)
                     except Exception as e:
                         err = {"ok": False, "job": stem, "channel_key": key, "error": str(e),
@@ -451,7 +454,7 @@ class Watcher(threading.Thread):
                         self.log(f"[{ch['name']}] ❌ Lỗi '{stem}': {e}")
                         rpath = os.path.join(folder, stem + ".result.json")
                         json.dump(err, open(rpath, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
-                        self.move_all(os.path.join(folder, "_failed"), vpath, jpath, rpath, tpath)
+                        self.move_all(os.path.join(folder, "_failed"), mv_v, jpath, rpath, tpath)
                         self.write_status(err)
                     finally:
                         BUSY.clear()
